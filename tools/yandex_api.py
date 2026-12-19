@@ -36,6 +36,8 @@ Write commands (dry run unless --apply):
   python3 tools/yandex_api.py direct sharedset-create --name "Конкуренты" --file minus.txt
   python3 tools/yandex_api.py direct sharedset-attach --set 123 --campaign 714677086 --campaign 714676095
   python3 tools/yandex_api.py direct excluded-sites-add --campaign 714677086 --file sites.txt
+  python3 tools/yandex_api.py direct keyword-add --adgroup 789 --file keywords.txt
+  python3 tools/yandex_api.py direct adgroup-add --campaign 714677086 --name "Имплантация" --like 789
   python3 tools/yandex_api.py direct keyword-update --id 456 --text "стоматология сзао"
   python3 tools/yandex_api.py direct keyword-bid --id 456 --bid 350
   python3 tools/yandex_api.py direct suspend --campaign 713401018
@@ -346,6 +348,43 @@ def _get_keyword(kid: int, login: str) -> dict:
     return kws[0]
 
 
+def _get_adgroup(gid: int, login: str) -> dict:
+    res = direct_get("adgroups", {"SelectionCriteria": {"Ids": [gid]},
+                                  "FieldNames": ["Id", "Name", "CampaignId", "RegionIds", "Type"]}, login)
+    groups = res.get("AdGroups", [])
+    if not groups:
+        raise ApiError(f"ad group {gid} not found")
+    return groups[0]
+
+
+def cmd_keyword_add(args) -> None:
+    new = _read_list(args)
+    g = _get_adgroup(args.adgroup, args.client_login)
+    cur = direct_get("keywords", {"SelectionCriteria": {"AdGroupIds": [g["Id"]]},
+                                  "FieldNames": ["Id", "Keyword"]}, args.client_login).get("Keywords", [])
+    have = {k["Keyword"].split(" -")[0].strip().lower() for k in cur}
+    add = [x for x in new if x.split(" -")[0].strip().lower() not in have]
+    print(f"Ad group {g['Id']} «{g['Name']}» (campaign {g['CampaignId']}): "
+          f"{len(cur)} keywords now, adding {len(add)}: {add}")
+    if len(cur) + len(add) > 200:
+        raise ApiError("an ad group holds at most 200 keywords; split the list")
+    if not add:
+        return
+    _send(args, "keywords", "add",
+          {"Keywords": [{"AdGroupId": g["Id"], "Keyword": x} for x in add]}, "AddResults")
+
+
+def cmd_adgroup_add(args) -> None:
+    like = _get_adgroup(args.like, args.client_login)
+    camp = _get_campaigns([args.campaign], args.client_login)[0]
+    print(f"New ad group «{args.name}» in campaign {camp['Id']} «{camp['Name']}», "
+          f"regions copied from ad group {like['Id']}: {like['RegionIds']}")
+    print("# note: a new ad group serves only after an ad is added to it")
+    _send(args, "adgroups", "add",
+          {"AdGroups": [{"Name": args.name, "CampaignId": camp["Id"], "RegionIds": like["RegionIds"]}]},
+          "AddResults")
+
+
 def cmd_keyword_update(args) -> None:
     k = _get_keyword(args.id, args.client_login)
     print(f"Keyword {k['Id']} (campaign {k['CampaignId']}): «{k['Keyword']}» -> «{args.text}»")
@@ -398,6 +437,8 @@ WRITE_COMMANDS = {
     "sharedset-create": cmd_sharedset_create,
     "sharedset-attach": cmd_sharedset_attach,
     "excluded-sites-add": cmd_excluded_sites_add,
+    "keyword-add": cmd_keyword_add,
+    "adgroup-add": cmd_adgroup_add,
     "keyword-update": cmd_keyword_update,
     "keyword-bid": cmd_keyword_bid,
     "suspend": cmd_suspend_resume,
@@ -469,6 +510,14 @@ def main() -> None:
     es.add_argument("--campaign", type=int, action="append", required=True)
     es.add_argument("--phrases", help="comma or newline separated sites")
     es.add_argument("--file", help="one site per line")
+    kadd = w("keyword-add", "add keywords to an ad group, skipping ones it already has")
+    kadd.add_argument("--adgroup", type=int, required=True)
+    kadd.add_argument("--phrases", help="comma or newline separated")
+    kadd.add_argument("--file", help="one keyword per line")
+    ga = w("adgroup-add", "create a text ad group (it needs an ad before it serves)")
+    ga.add_argument("--campaign", type=int, required=True)
+    ga.add_argument("--name", required=True)
+    ga.add_argument("--like", type=int, required=True, help="ad group whose regions to copy")
     ku = w("keyword-update", "change the text of a keyword")
     ku.add_argument("--id", type=int, required=True)
     ku.add_argument("--text", required=True)
