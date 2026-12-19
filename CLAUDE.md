@@ -4,11 +4,12 @@ Repository of ООО «Аркобалено» (dental clinics «Аркобале
 
 ## Yandex Metrika and Yandex Direct
 
-Use `tools/yandex_api.py` (Python stdlib only). Metrika is read-only (GET). Direct is read through `get` methods and the Reports service; since 2026-12-16 the owner allows a small set of Direct write commands (Anton's decision; `keyword-add`, `adgroup-add` and `sharedset-remove` added 2026-12-19).
+Use `tools/yandex_api.py` (Python stdlib only). Metrika is read-only (GET). Direct: since 2026-12-19 the owner (Anton) allows any Direct API v5 action on the advertising campaigns, through the built-in commands or the generic `direct write --service X --method Y`.
 
 Rules for Direct writes:
-- Only the write commands built into the script: `neg-add`, `sharedset-create`, `sharedset-attach`, `sharedset-remove`, `excluded-sites-add`, `keyword-add`, `adgroup-add`, `keyword-update`, `keyword-bid`, `suspend`, `resume`, `daily-budget`. Do not add Metrika writes, deletes, or calls to `campaigns.delete`, `ads.*`, billing or strategy changes without a new explicit decision from the owner.
 - Every write command is a dry run by default. Run it without `--apply` first, show the planned change to the person, and run with `--apply` only after they approve that change in the conversation.
+- Deletes and archiving (`delete`, `archive`) need the person's approval naming the objects to be removed.
+- Metrika stays read-only. Payments and account finances are not part of these rights.
 - Мастер кампаний / ЕПК (e.g. 100899361, 704713436) are not returned by API v5: they can only be changed in the web interface.
 
 - Metrika counter: `34807820`. Direct login: `arcobaleno-dent`.
@@ -31,6 +32,7 @@ python3 tools/yandex_api.py direct neg-add --campaign 714677086 --phrases "ар�
 python3 tools/yandex_api.py direct excluded-sites-add --campaign 714677086 --file sites.txt
 python3 tools/yandex_api.py direct suspend --campaign 713401018
 python3 tools/yandex_api.py direct keyword-add --adgroup 789 --file keywords.txt
+python3 tools/yandex_api.py direct write --service ads --method add --params-file ads.json
 python3 tools/yandex_api.py direct keyword-bid --id 456 --bid 350
 ```
 

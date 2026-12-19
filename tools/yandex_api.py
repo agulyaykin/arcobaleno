@@ -39,6 +39,7 @@ Write commands (dry run unless --apply):
   python3 tools/yandex_api.py direct excluded-sites-add --campaign 714677086 --file sites.txt
   python3 tools/yandex_api.py direct keyword-add --adgroup 789 --file keywords.txt
   python3 tools/yandex_api.py direct adgroup-add --campaign 714677086 --name "Имплантация" --like 789
+  python3 tools/yandex_api.py direct write --service ads --method add --params-file ads.json
   python3 tools/yandex_api.py direct keyword-update --id 456 --text "стоматология сзао"
   python3 tools/yandex_api.py direct keyword-bid --id 456 --bid 350
   python3 tools/yandex_api.py direct suspend --campaign 713401018
@@ -409,6 +410,22 @@ def cmd_adgroup_add(args) -> None:
           "AddResults")
 
 
+def cmd_write(args) -> None:
+    """Any Direct API v5 write: service + method + params (owner's decision of 2026-12-19)."""
+    params = json.loads(args.params) if args.params else {}
+    if args.params_file:
+        with open(args.params_file, encoding="utf-8") as f:
+            params = json.load(f)
+    if args.method == "get":
+        raise SystemExit("use `direct get` for reads")
+    keys = {"add": "AddResults", "update": "UpdateResults", "delete": "DeleteResults",
+            "suspend": "SuspendResults", "resume": "ResumeResults", "archive": "ArchiveResults",
+            "unarchive": "UnarchiveResults", "moderate": "ModerateResults", "set": "SetResults",
+            "setAuto": "SetAutoResults", "toggle": "ToggleResults"}
+    print(f"# {args.service}.{args.method}")
+    _send(args, args.service, args.method, params, keys.get(args.method, "Results"))
+
+
 def cmd_keyword_update(args) -> None:
     k = _get_keyword(args.id, args.client_login)
     print(f"Keyword {k['Id']} (campaign {k['CampaignId']}): «{k['Keyword']}» -> «{args.text}»")
@@ -465,6 +482,7 @@ WRITE_COMMANDS = {
     "keyword-add": cmd_keyword_add,
     "adgroup-add": cmd_adgroup_add,
     "keyword-update": cmd_keyword_update,
+    "write": cmd_write,
     "keyword-bid": cmd_keyword_bid,
     "suspend": cmd_suspend_resume,
     "resume": cmd_suspend_resume,
@@ -547,6 +565,11 @@ def main() -> None:
     ga.add_argument("--campaign", type=int, required=True)
     ga.add_argument("--name", required=True)
     ga.add_argument("--like", type=int, required=True, help="ad group whose regions to copy")
+    wr = w("write", "any Direct API v5 write method: --service ads --method add --params '{...}'")
+    wr.add_argument("--service", required=True)
+    wr.add_argument("--method", required=True)
+    wr.add_argument("--params", help="JSON params of the method")
+    wr.add_argument("--params-file", help="file with JSON params")
     ku = w("keyword-update", "change the text of a keyword")
     ku.add_argument("--id", type=int, required=True)
     ku.add_argument("--text", required=True)
