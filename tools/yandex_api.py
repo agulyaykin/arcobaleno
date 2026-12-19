@@ -35,7 +35,11 @@ Write commands (dry run unless --apply):
   python3 tools/yandex_api.py direct neg-add --campaign 714677086 --phrases "аркобалено,arcobaleno"
   python3 tools/yandex_api.py direct sharedset-create --name "Конкуренты" --file minus.txt
   python3 tools/yandex_api.py direct sharedset-attach --set 123 --campaign 714677086 --campaign 714676095
+  python3 tools/yandex_api.py direct sharedset-remove --set 123 --phrases "беременности"
   python3 tools/yandex_api.py direct excluded-sites-add --campaign 714677086 --file sites.txt
+  python3 tools/yandex_api.py direct keyword-add --adgroup 789 --file keywords.txt
+  python3 tools/yandex_api.py direct adgroup-add --campaign 714677086 --name "Имплантация" --like 789
+  python3 tools/yandex_api.py direct write --service ads --method add --params-file ads.json
   python3 tools/yandex_api.py direct keyword-update --id 456 --text "стоматология сзао"
   python3 tools/yandex_api.py direct keyword-bid --id 456 --bid 350
   python3 tools/yandex_api.py direct suspend --campaign 713401018
@@ -303,6 +307,29 @@ def cmd_sharedset_create(args) -> None:
           {"NegativeKeywordSharedSets": [{"Name": args.name, "NegativeKeywords": items}]}, "AddResults")
 
 
+def cmd_sharedset_remove(args) -> None:
+    drop = {x.lower() for x in _read_list(args)}
+    res = direct_get("negativekeywordsharedsets", {"SelectionCriteria": {"Ids": [args.set]},
+                                                    "FieldNames": ["Id", "Name", "NegativeKeywords"]}, args.client_login)
+    sets = res.get("NegativeKeywordSharedSets", [])
+    if not sets:
+        raise ApiError(f"shared set {args.set} not found")
+    st = sets[0]
+    cur = st.get("NegativeKeywords") or []
+    keep = [x for x in cur if x.lower() not in drop]
+    gone = [x for x in cur if x.lower() in drop]
+    missing = sorted(drop - {x.lower() for x in gone})
+    print(f"Shared set {st['Id']} «{st['Name']}»: {len(cur)} phrases now, removing {len(gone)}: {gone}")
+    if missing:
+        print(f"# not in the set, ignored: {missing}")
+    if not gone:
+        return
+    if not keep:
+        raise ApiError("refusing to empty the set")
+    _send(args, "negativekeywordsharedsets", "update",
+          {"NegativeKeywordSharedSets": [{"Id": st["Id"], "NegativeKeywords": keep}]}, "UpdateResults")
+
+
 def cmd_sharedset_attach(args) -> None:
     for c in _get_campaigns(args.campaign, args.client_login):
         if c["Type"] != "TEXT_CAMPAIGN":
@@ -344,6 +371,59 @@ def _get_keyword(kid: int, login: str) -> dict:
     if not kws:
         raise ApiError(f"keyword {kid} not found")
     return kws[0]
+
+
+def _get_adgroup(gid: int, login: str) -> dict:
+    res = direct_get("adgroups", {"SelectionCriteria": {"Ids": [gid]},
+                                  "FieldNames": ["Id", "Name", "CampaignId", "RegionIds", "Type"]}, login)
+    groups = res.get("AdGroups", [])
+    if not groups:
+        raise ApiError(f"ad group {gid} not found")
+    return groups[0]
+
+
+def cmd_keyword_add(args) -> None:
+    new = _read_list(args)
+    g = _get_adgroup(args.adgroup, args.client_login)
+    cur = direct_get("keywords", {"SelectionCriteria": {"AdGroupIds": [g["Id"]]},
+                                  "FieldNames": ["Id", "Keyword"]}, args.client_login).get("Keywords", [])
+    have = {k["Keyword"].split(" -")[0].strip().lower() for k in cur}
+    add = [x for x in new if x.split(" -")[0].strip().lower() not in have]
+    print(f"Ad group {g['Id']} «{g['Name']}» (campaign {g['CampaignId']}): "
+          f"{len(cur)} keywords now, adding {len(add)}: {add}")
+    if len(cur) + len(add) > 200:
+        raise ApiError("an ad group holds at most 200 keywords; split the list")
+    if not add:
+        return
+    _send(args, "keywords", "add",
+          {"Keywords": [{"AdGroupId": g["Id"], "Keyword": x} for x in add]}, "AddResults")
+
+
+def cmd_adgroup_add(args) -> None:
+    like = _get_adgroup(args.like, args.client_login)
+    camp = _get_campaigns([args.campaign], args.client_login)[0]
+    print(f"New ad group «{args.name}» in campaign {camp['Id']} «{camp['Name']}», "
+          f"regions copied from ad group {like['Id']}: {like['RegionIds']}")
+    print("# note: a new ad group serves only after an ad is added to it")
+    _send(args, "adgroups", "add",
+          {"AdGroups": [{"Name": args.name, "CampaignId": camp["Id"], "RegionIds": like["RegionIds"]}]},
+          "AddResults")
+
+
+def cmd_write(args) -> None:
+    """Any Direct API v5 write: service + method + params (owner's decision of 2026-12-19)."""
+    params = json.loads(args.params) if args.params else {}
+    if args.params_file:
+        with open(args.params_file, encoding="utf-8") as f:
+            params = json.load(f)
+    if args.method == "get":
+        raise SystemExit("use `direct get` for reads")
+    keys = {"add": "AddResults", "update": "UpdateResults", "delete": "DeleteResults",
+            "suspend": "SuspendResults", "resume": "ResumeResults", "archive": "ArchiveResults",
+            "unarchive": "UnarchiveResults", "moderate": "ModerateResults", "set": "SetResults",
+            "setAuto": "SetAutoResults", "toggle": "ToggleResults"}
+    print(f"# {args.service}.{args.method}")
+    _send(args, args.service, args.method, params, keys.get(args.method, "Results"))
 
 
 def cmd_keyword_update(args) -> None:
@@ -397,8 +477,12 @@ WRITE_COMMANDS = {
     "neg-add": cmd_neg_add,
     "sharedset-create": cmd_sharedset_create,
     "sharedset-attach": cmd_sharedset_attach,
+    "sharedset-remove": cmd_sharedset_remove,
     "excluded-sites-add": cmd_excluded_sites_add,
+    "keyword-add": cmd_keyword_add,
+    "adgroup-add": cmd_adgroup_add,
     "keyword-update": cmd_keyword_update,
+    "write": cmd_write,
     "keyword-bid": cmd_keyword_bid,
     "suspend": cmd_suspend_resume,
     "resume": cmd_suspend_resume,
@@ -465,10 +549,27 @@ def main() -> None:
     sa = w("sharedset-attach", "attach a shared set of minus phrases to text campaigns")
     sa.add_argument("--set", type=int, required=True)
     sa.add_argument("--campaign", type=int, action="append", required=True)
+    sr_ = w("sharedset-remove", "remove phrases from a shared set of minus phrases")
+    sr_.add_argument("--set", type=int, required=True)
+    sr_.add_argument("--phrases", help="comma or newline separated")
+    sr_.add_argument("--file", help="one phrase per line")
     es = w("excluded-sites-add", "add excluded sites/apps to campaigns, keeping the existing ones")
     es.add_argument("--campaign", type=int, action="append", required=True)
     es.add_argument("--phrases", help="comma or newline separated sites")
     es.add_argument("--file", help="one site per line")
+    kadd = w("keyword-add", "add keywords to an ad group, skipping ones it already has")
+    kadd.add_argument("--adgroup", type=int, required=True)
+    kadd.add_argument("--phrases", help="comma or newline separated")
+    kadd.add_argument("--file", help="one keyword per line")
+    ga = w("adgroup-add", "create a text ad group (it needs an ad before it serves)")
+    ga.add_argument("--campaign", type=int, required=True)
+    ga.add_argument("--name", required=True)
+    ga.add_argument("--like", type=int, required=True, help="ad group whose regions to copy")
+    wr = w("write", "any Direct API v5 write method: --service ads --method add --params '{...}'")
+    wr.add_argument("--service", required=True)
+    wr.add_argument("--method", required=True)
+    wr.add_argument("--params", help="JSON params of the method")
+    wr.add_argument("--params-file", help="file with JSON params")
     ku = w("keyword-update", "change the text of a keyword")
     ku.add_argument("--id", type=int, required=True)
     ku.add_argument("--text", required=True)
