@@ -35,6 +35,7 @@ Write commands (dry run unless --apply):
   python3 tools/yandex_api.py direct neg-add --campaign 714677086 --phrases "аркобалено,arcobaleno"
   python3 tools/yandex_api.py direct sharedset-create --name "Конкуренты" --file minus.txt
   python3 tools/yandex_api.py direct sharedset-attach --set 123 --campaign 714677086 --campaign 714676095
+  python3 tools/yandex_api.py direct sharedset-remove --set 123 --phrases "беременности"
   python3 tools/yandex_api.py direct excluded-sites-add --campaign 714677086 --file sites.txt
   python3 tools/yandex_api.py direct keyword-add --adgroup 789 --file keywords.txt
   python3 tools/yandex_api.py direct adgroup-add --campaign 714677086 --name "Имплантация" --like 789
@@ -305,6 +306,29 @@ def cmd_sharedset_create(args) -> None:
           {"NegativeKeywordSharedSets": [{"Name": args.name, "NegativeKeywords": items}]}, "AddResults")
 
 
+def cmd_sharedset_remove(args) -> None:
+    drop = {x.lower() for x in _read_list(args)}
+    res = direct_get("negativekeywordsharedsets", {"SelectionCriteria": {"Ids": [args.set]},
+                                                    "FieldNames": ["Id", "Name", "NegativeKeywords"]}, args.client_login)
+    sets = res.get("NegativeKeywordSharedSets", [])
+    if not sets:
+        raise ApiError(f"shared set {args.set} not found")
+    st = sets[0]
+    cur = st.get("NegativeKeywords") or []
+    keep = [x for x in cur if x.lower() not in drop]
+    gone = [x for x in cur if x.lower() in drop]
+    missing = sorted(drop - {x.lower() for x in gone})
+    print(f"Shared set {st['Id']} «{st['Name']}»: {len(cur)} phrases now, removing {len(gone)}: {gone}")
+    if missing:
+        print(f"# not in the set, ignored: {missing}")
+    if not gone:
+        return
+    if not keep:
+        raise ApiError("refusing to empty the set")
+    _send(args, "negativekeywordsharedsets", "update",
+          {"NegativeKeywordSharedSets": [{"Id": st["Id"], "NegativeKeywords": keep}]}, "UpdateResults")
+
+
 def cmd_sharedset_attach(args) -> None:
     for c in _get_campaigns(args.campaign, args.client_login):
         if c["Type"] != "TEXT_CAMPAIGN":
@@ -436,6 +460,7 @@ WRITE_COMMANDS = {
     "neg-add": cmd_neg_add,
     "sharedset-create": cmd_sharedset_create,
     "sharedset-attach": cmd_sharedset_attach,
+    "sharedset-remove": cmd_sharedset_remove,
     "excluded-sites-add": cmd_excluded_sites_add,
     "keyword-add": cmd_keyword_add,
     "adgroup-add": cmd_adgroup_add,
@@ -506,6 +531,10 @@ def main() -> None:
     sa = w("sharedset-attach", "attach a shared set of minus phrases to text campaigns")
     sa.add_argument("--set", type=int, required=True)
     sa.add_argument("--campaign", type=int, action="append", required=True)
+    sr_ = w("sharedset-remove", "remove phrases from a shared set of minus phrases")
+    sr_.add_argument("--set", type=int, required=True)
+    sr_.add_argument("--phrases", help="comma or newline separated")
+    sr_.add_argument("--file", help="one phrase per line")
     es = w("excluded-sites-add", "add excluded sites/apps to campaigns, keeping the existing ones")
     es.add_argument("--campaign", type=int, action="append", required=True)
     es.add_argument("--phrases", help="comma or newline separated sites")
